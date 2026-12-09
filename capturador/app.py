@@ -8,10 +8,10 @@ from dataclasses import asdict, fields
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from . import capturas, energia, estado, macro as macros, ocr, pdfs, teclas
+from . import capturas, energia, estado, macro as macros, ocr, partir, pdfs, teclas
 from .motor import Config, Motor, capturas_por_repeticion
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 ARCHIVO_CONFIG = Path.home() / "capturador_config.json"
 CUENTA_ATRAS = 3
 
@@ -85,6 +85,13 @@ class App:
         self.v_formato_pdf = S(value="comprimido")
         self.v_max_mb = S(value="5")
         self.v_gris = B(value=False)
+        self.v_partir_archivo = S(value="")
+        self.v_partir_desde = S(value="1")
+        self.v_partir_hasta = S(value="")
+        self.v_partir_modo = S(value="paginas")
+        self.v_partir_paginas = S(value="30")
+        self.v_partir_mb = S(value="5")
+        self.v_partir_contenido = S(value="igual")
         self.v_recapturar = S(value="")
 
     def _cargar_config(self):
@@ -98,7 +105,11 @@ class App:
         for clave, var in (("monitor", self.v_monitor),
                            ("por_pdf", self.v_por_pdf), ("pdf_al_final", self.v_pdf_al_final),
                            ("ocr", self.v_ocr), ("formato_pdf", self.v_formato_pdf),
-                           ("max_mb", self.v_max_mb), ("gris", self.v_gris)):
+                           ("max_mb", self.v_max_mb), ("gris", self.v_gris),
+                           ("partir_modo", self.v_partir_modo),
+                           ("partir_paginas", self.v_partir_paginas),
+                           ("partir_mb", self.v_partir_mb),
+                           ("partir_contenido", self.v_partir_contenido)):
             if clave in datos:
                 var.set(datos[clave])
         areas = datos.get("areas")
@@ -123,6 +134,10 @@ class App:
                      por_pdf=self.v_por_pdf.get(), pdf_al_final=self.v_pdf_al_final.get(),
                      ocr=self.v_ocr.get(), formato_pdf=self.v_formato_pdf.get(),
                      max_mb=self.v_max_mb.get(), gris=self.v_gris.get(),
+                     partir_modo=self.v_partir_modo.get(),
+                     partir_paginas=self.v_partir_paginas.get(),
+                     partir_mb=self.v_partir_mb.get(),
+                     partir_contenido=self.v_partir_contenido.get(),
                      ruta_macro=self.ruta_macro)
         try:
             ARCHIVO_CONFIG.write_text(json.dumps(datos, ensure_ascii=False, indent=1),
@@ -315,6 +330,54 @@ class App:
             "Se guardan en la subcarpeta PDF; el último lleva las que sobren. Puedes rehacerlos "
             "con otro peso: las imágenes siguen en la carpeta."), wraplength=560, justify="left"
                   ).grid(row=6, column=0, columnspan=3, sticky="w")
+
+        # 6. Partir un PDF que ya existe
+        p = ttk.Frame(cuaderno, padding=10)
+        cuaderno.add(p, text="6. Partir PDF")
+        ttk.Label(p, text="Archivo PDF:").grid(row=0, column=0, sticky="w")
+        fila = ttk.Frame(p)
+        fila.grid(row=0, column=1, columnspan=3, sticky="we")
+        ttk.Button(fila, text="Elegir…", command=self.elegir_pdf_partir).pack(side="right", padx=(4, 0))
+        ttk.Entry(fila, textvariable=self.v_partir_archivo, width=20).pack(side="left", fill="x", expand=True)
+        self.lbl_info_pdf = ttk.Label(p, text="Elige un PDF para ver cuántas páginas tiene.",
+                                      foreground="#555")
+        self.lbl_info_pdf.grid(row=1, column=1, columnspan=3, sticky="w", pady=(2, 6))
+        ttk.Label(p, text="Páginas:").grid(row=2, column=0, sticky="w")
+        fila = ttk.Frame(p)
+        fila.grid(row=2, column=1, columnspan=3, sticky="w")
+        ttk.Label(fila, text="desde").pack(side="left")
+        ttk.Entry(fila, textvariable=self.v_partir_desde, width=6).pack(side="left", padx=4)
+        ttk.Label(fila, text="hasta").pack(side="left")
+        ttk.Entry(fila, textvariable=self.v_partir_hasta, width=6).pack(side="left", padx=4)
+        ttk.Label(fila, text="(vacío = hasta el final)", foreground="#555").pack(side="left")
+
+        caja = ttk.LabelFrame(p, text="Cómo partirlo", padding=6)
+        caja.grid(row=3, column=0, columnspan=4, sticky="we", pady=(8, 0))
+        fila = ttk.Frame(caja)
+        fila.pack(anchor="w")
+        ttk.Radiobutton(fila, text="Cada", value="paginas", variable=self.v_partir_modo).pack(side="left")
+        ttk.Entry(fila, textvariable=self.v_partir_paginas, width=5).pack(side="left", padx=4)
+        ttk.Label(fila, text="páginas").pack(side="left")
+        fila = ttk.Frame(caja)
+        fila.pack(anchor="w")
+        ttk.Radiobutton(fila, text="Por peso: máximo", value="peso", variable=self.v_partir_modo).pack(side="left")
+        ttk.Entry(fila, textvariable=self.v_partir_mb, width=5).pack(side="left", padx=4)
+        ttk.Label(fila, text="MB por parte (solo «tal cual»)").pack(side="left")
+        ttk.Radiobutton(caja, text="No partir: un solo PDF con las páginas elegidas", value="no",
+                        variable=self.v_partir_modo).pack(anchor="w")
+
+        caja = ttk.LabelFrame(p, text="Contenido", padding=6)
+        caja.grid(row=4, column=0, columnspan=4, sticky="we", pady=(8, 0))
+        ttk.Radiobutton(caja, text="Tal cual: copia las páginas sin cambiarlas (rápido, sin pérdida)",
+                        value="igual", variable=self.v_partir_contenido).pack(anchor="w")
+        ttk.Radiobutton(caja, text="Convertir con las opciones de la pestaña 5 (peso, blanco y negro, "
+                                   "solo texto, OCR)", value="convertir",
+                        variable=self.v_partir_contenido).pack(anchor="w")
+        ttk.Button(p, text="✂ Partir PDF", command=self.partir_pdf).grid(row=5, column=0, sticky="w", pady=8)
+        ttk.Label(p, foreground="#555", wraplength=560, justify="left", text=(
+            "Las partes se guardan junto al PDF, en la carpeta «<nombre>_partes»: "
+            "libro_parte_001_paginas_0001-0030.pdf… Los números son las páginas del PDF original."
+        )).grid(row=6, column=0, columnspan=4, sticky="w")
 
         # Controles de ejecución
         ctl = ttk.LabelFrame(marco, text="Ejecución", padding=8)
@@ -900,6 +963,94 @@ class App:
                                           f"sin texto. Primer error: {fallos[0]}"))
             except Exception as e:
                 self.cola.put(("log", f"Error al crear los PDF: {e}"))
+
+        threading.Thread(target=trabajo, daemon=True).start()
+
+    # ------------------------------------------------------------------
+    # Partir un PDF existente
+    # ------------------------------------------------------------------
+    def elegir_pdf_partir(self):
+        ruta = filedialog.askopenfilename(title="PDF a partir",
+                                          filetypes=[("PDF", "*.pdf"), ("Todos", "*.*")])
+        if not ruta:
+            return
+        self.v_partir_archivo.set(ruta)
+        try:
+            info = partir.informacion(ruta)
+        except Exception as e:
+            self.lbl_info_pdf.configure(text=f"No se puede leer: {e}", foreground="#b30")
+            return
+        self.v_partir_desde.set("1")
+        self.v_partir_hasta.set(str(info["paginas"]))
+        texto = "trae texto" if info["tiene_texto"] else "sin texto (imágenes escaneadas)"
+        self.lbl_info_pdf.configure(
+            text=f"{info['paginas']} páginas · {info['mb']:.1f} MB · {texto}", foreground="#1a5")
+        self.info_pdf = info
+
+    def partir_pdf(self):
+        ruta = self.v_partir_archivo.get().strip()
+        if not ruta or not Path(ruta).is_file():
+            messagebox.showerror("Partir PDF", "Elige primero el archivo PDF.")
+            return
+        modo, contenido = self.v_partir_modo.get(), self.v_partir_contenido.get()
+        try:
+            desde = int(self.v_partir_desde.get() or 1)
+            hasta = int(self.v_partir_hasta.get()) if self.v_partir_hasta.get().strip() else None
+            paginas = int(self.v_partir_paginas.get()) if modo == "paginas" else None
+            max_mb = float(self.v_partir_mb.get().replace(",", ".")) if modo == "peso" else None
+            if (paginas is not None and paginas < 1) or (max_mb is not None and max_mb <= 0):
+                raise ValueError
+        except ValueError:
+            messagebox.showerror("Partir PDF", "Revisa los números: páginas, «cada N páginas» "
+                                               "y el máximo de MB deben ser números mayores que 0.")
+            return
+        convertir = None
+        if contenido == "convertir":
+            if modo == "peso":
+                messagebox.showerror("Partir PDF", (
+                    "Al convertir, el PDF se parte por número de páginas: elige «Cada N páginas» "
+                    "o «No partir». El peso de cada parte se controla con el máximo de la pestaña 5 "
+                    "(opción «Comprimido»)."))
+                return
+            formato = self.v_formato_pdf.get()
+            try:
+                mb5 = float(self.v_max_mb.get().replace(",", ".")) if self.v_max_mb.get().strip() else None
+            except ValueError:
+                mb5 = None
+            convertir = {"formato": formato, "max_mb": mb5, "gris": self.v_gris.get()}
+        usar_ocr = contenido == "convertir" and self.v_ocr.get()
+        info = getattr(self, "info_pdf", None)
+        if (contenido == "convertir" and convertir["formato"] != "texto" and not usar_ocr
+                and info and info.get("tiene_texto")):
+            if not messagebox.askyesno("Partir PDF", (
+                    "Este PDF trae texto. Al convertirlo en imágenes ese texto se pierde "
+                    "(no se podrá buscar ni copiar) salvo que actives el OCR en la pestaña 5.\n\n"
+                    "¿Convertir de todas formas?")):
+                return
+        descripcion = {"paginas": f"cada {paginas} páginas", "peso": f"máximo {max_mb:g} MB por parte"
+                       if max_mb else "", "no": "sin partir"}[modo]
+        self.log(f"Partiendo {Path(ruta).name} ({descripcion}"
+                 + (", convirtiendo" if convertir else ", tal cual") + ")…")
+
+        def trabajo():
+            reconocedor = None
+            if usar_ocr or (convertir and convertir["formato"] == "texto" and self.v_ocr.get()):
+                try:
+                    reconocedor = ocr.Reconocedor()
+                except Exception as e:
+                    self.cola.put(("log", f"Sin OCR: {str(e).rstrip('.')}."))
+            try:
+                with energia.mantener_despierto():
+                    partes = partir.partir(
+                        ruta, desde=desde, hasta=hasta, paginas_por_parte=paginas, max_mb=max_mb,
+                        convertir=convertir, ocr=reconocedor,
+                        progreso=lambda n, t, a: self.cola.put((
+                            "log", f"Parte {n}{'/' + str(t) if t else ''}: {a.name} "
+                                   f"({a.stat().st_size / 1048576:.1f} MB)")),
+                        aviso=lambda texto: self.cola.put(("log", "Aviso: " + texto)))
+                self.cola.put(("log", f"Listo: {len(partes)} parte(s) en {partes[0].parent}"))
+            except Exception as e:
+                self.cola.put(("log", f"Error al partir el PDF: {e}"))
 
         threading.Thread(target=trabajo, daemon=True).start()
 

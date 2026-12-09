@@ -7,7 +7,7 @@ if errorlevel 1 goto error
 python -m pip install pyinstaller
 if errorlevel 1 goto sin_exe
 rem Se llama a PyInstaller por medio de python.exe: algunos equipos bloquean pyinstaller.exe
-python -m PyInstaller --noconfirm --onefile --windowed --name Capturador Capturador.py
+python -m PyInstaller --noconfirm --onefile --windowed --name Capturador --collect-all pypdfium2 --collect-all pypdfium2_raw Capturador.py
 if errorlevel 1 goto sin_exe
 if not exist dist\Capturador.exe goto sin_exe
 echo.

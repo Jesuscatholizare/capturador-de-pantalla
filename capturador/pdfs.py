@@ -200,6 +200,58 @@ def _pdf_solo_texto(imagenes, destino, lineas_por_imagen, numero_inicial):
     return "\n".join(txt)
 
 
+def crear_pdf(grupo, archivo, dpi=150, ocr=None, al_reconocer=None, formato="original",
+              max_mb=None, gris=False, aviso=None, numero_inicial=1, lineas=None):
+    """Crea UN PDF con las imágenes de `grupo` (una por página).
+
+    Mismas opciones que generar_pdfs. `lineas` permite dar ya el texto de cada
+    imagen ({ruta: líneas}); si falta alguna y hay `ocr`, se reconoce.
+    """
+    if formato not in FORMATOS:
+        raise ValueError(f"Formato de PDF desconocido: {formato}")
+    archivo = Path(archivo)
+    limite = int(max_mb * 1024 * 1024) if max_mb else None
+    inicio = numero_inicial
+    lineas = dict(lineas) if lineas is not None else None
+    if ocr is not None:  # se reconoce una sola vez, sobre la imagen original
+        lineas = lineas or {}
+        for ruta in grupo:
+            if ruta in lineas:
+                continue
+            with Image.open(ruta) as img:
+                lineas[ruta] = ocr(img.convert("RGB"))
+            if al_reconocer:
+                al_reconocer(ruta, sum(len(l) for l in lineas[ruta]))
+    if formato == "texto" and lineas is None:
+        raise ValueError("El formato «solo texto» necesita el OCR o el texto de las páginas.")
+    if lineas is not None:
+        lineas = {r: lineas.get(r, []) for r in grupo}
+    temporal = archivo.with_name(archivo.stem + ".tmp.pdf")
+    if formato == "texto":
+        texto = _pdf_solo_texto(grupo, temporal, lineas, inicio)
+        txt = archivo.with_suffix(".txt")
+        txt.with_name(txt.name + ".tmp").write_text(texto, encoding="utf-8")
+        txt.with_name(txt.name + ".tmp").replace(txt)
+    elif formato == "comprimido" and limite:
+        presupuesto = limite * 0.95 / len(grupo)
+        for _ in range(5):
+            _pdf_de(grupo, temporal, dpi, lineas, formato, gris, presupuesto)
+            peso = temporal.stat().st_size
+            if peso <= limite:
+                break
+            presupuesto *= limite / peso * 0.9  # el texto del OCR también ocupa
+    else:
+        _pdf_de(grupo, temporal, dpi, lineas, formato, gris)
+    temporal.replace(archivo)  # no quedan PDF a medias si algo falla
+    peso = archivo.stat().st_size
+    if limite and peso > limite and aviso:
+        consejo = ("escala de grises, «Blanco y negro» o menos imágenes por PDF"
+                   if formato != "byn" else "menos imágenes por PDF")
+        aviso(f"{archivo.name} pesa {peso / 1048576:.1f} MB y no cabe en {max_mb:g} MB. "
+              f"Prueba con {consejo}.")
+    return archivo
+
+
 def generar_pdfs(carpeta, por_pdf=30, destino=None, nombre="lote", dpi=150,
                  progreso=None, ocr=None, al_reconocer=None, formato="original",
                  max_mb=None, gris=False, aviso=None):
@@ -218,7 +270,6 @@ def generar_pdfs(carpeta, por_pdf=30, destino=None, nombre="lote", dpi=150,
     imagenes = listar_imagenes(carpeta)
     if not imagenes:
         raise ValueError(f"No hay imágenes en {carpeta}")
-    limite = int(max_mb * 1024 * 1024) if max_mb else None
     destino = Path(destino) if destino else Path(carpeta) / "PDF"
     destino.mkdir(parents=True, exist_ok=True)
     creados = []
@@ -227,37 +278,8 @@ def generar_pdfs(carpeta, por_pdf=30, destino=None, nombre="lote", dpi=150,
     for n, grupo in enumerate(grupos, start=1):
         fin = inicio + len(grupo) - 1
         archivo = destino / f"{nombre}_{n:03d}_paginas_{inicio:05d}-{fin:05d}.pdf"
-        temporal = archivo.with_name(archivo.stem + ".tmp.pdf")
-        lineas = None
-        if ocr is not None:  # se reconoce una sola vez, sobre la imagen original
-            lineas = {}
-            for ruta in grupo:
-                with Image.open(ruta) as img:
-                    lineas[ruta] = ocr(img.convert("RGB"))
-                if al_reconocer:
-                    al_reconocer(ruta, sum(len(l) for l in lineas[ruta]))
-        if formato == "texto":
-            texto = _pdf_solo_texto(grupo, temporal, lineas, inicio)
-            txt = archivo.with_suffix(".txt")
-            txt.with_name(txt.name + ".tmp").write_text(texto, encoding="utf-8")
-            txt.with_name(txt.name + ".tmp").replace(txt)
-        elif formato == "comprimido" and limite:
-            presupuesto = limite * 0.95 / len(grupo)
-            for _ in range(5):
-                _pdf_de(grupo, temporal, dpi, lineas, formato, gris, presupuesto)
-                peso = temporal.stat().st_size
-                if peso <= limite:
-                    break
-                presupuesto *= limite / peso * 0.9  # el texto del OCR también ocupa
-        else:
-            _pdf_de(grupo, temporal, dpi, lineas, formato, gris)
-        temporal.replace(archivo)  # no quedan PDF a medias si algo falla
-        peso = archivo.stat().st_size
-        if limite and peso > limite and aviso:
-            consejo = ("escala de grises, «Blanco y negro» o menos imágenes por PDF"
-                       if formato != "byn" else "menos imágenes por PDF")
-            aviso(f"{archivo.name} pesa {peso / 1048576:.1f} MB y no cabe en {max_mb:g} MB. "
-                  f"Prueba con {consejo}.")
+        crear_pdf(grupo, archivo, dpi=dpi, ocr=ocr, al_reconocer=al_reconocer,
+                  formato=formato, max_mb=max_mb, gris=gris, aviso=aviso, numero_inicial=inicio)
         creados.append(archivo)
         if progreso:
             progreso(n, len(grupos), archivo)
