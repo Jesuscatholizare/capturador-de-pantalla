@@ -117,3 +117,122 @@ def test_convertir_no_admite_partir_por_peso(tmp_path):
     origen = pdf_de_texto(tmp_path / "libro.pdf", paginas=3)
     with pytest.raises(ValueError, match="número de páginas"):
         partir.partir(origen, max_mb=1, convertir={"formato": "comprimido"})
+
+
+# ---------------------------------------------------------------------------
+# OCR en «Partir PDF» (con un OCR falso: el de Windows no existe aquí)
+# ---------------------------------------------------------------------------
+RECT = (100, 500, 300, 540)  # rectángulo negro, en el espacio del PDF
+
+
+class OCRFalso:
+    """«Reconoce» la palabra HOLA donde está el rectángulo negro."""
+
+    def __init__(self, dpi=150):
+        self.dpi = dpi
+        self.tamanos = []
+
+    def __call__(self, img):
+        self.tamanos.append(img.size)
+        caja = img.convert("L").point(lambda v: 255 if v < 60 else 0).getbbox()
+        if not caja:
+            return []
+        x0, y0, x1, y1 = caja
+        return [[("HOLA", x0, y0, x1 - x0, y1 - y0)]]
+
+
+def pdf_escaneado_girado(ruta):
+    """Cuatro páginas sin texto, giradas 0, 90, 180 y 270 grados y recortadas."""
+    from pypdf import PdfWriter
+    from pypdf.generic import RectangleObject
+    base = ruta.with_name("base.pdf")
+    c = canvas.Canvas(str(base), pagesize=(612, 792))
+    for _ in range(4):
+        c.rect(RECT[0], RECT[1], RECT[2] - RECT[0], RECT[3] - RECT[1], fill=1)
+        c.showPage()
+    c.save()
+    escritor = PdfWriter(clone_from=str(base))
+    for k, pagina in enumerate(escritor.pages):
+        pagina.rotate(90 * k)
+        pagina.mediabox = RectangleObject([30, 40, 600, 780])
+        pagina.cropbox = RectangleObject([50, 60, 580, 760])
+    escritor.write(str(ruta))
+    return ruta
+
+
+def caja_del_texto(pagina):
+    texto = pagina.get_textpage()
+    cajas = [texto.get_charbox(i) for i in range(texto.count_chars())
+             if texto.get_text_range(i, 1).strip()]
+    return (min(c[0] for c in cajas), min(c[1] for c in cajas),
+            max(c[2] for c in cajas), max(c[3] for c in cajas))
+
+
+def test_ocr_tal_cual_pone_el_texto_en_su_sitio_aunque_la_pagina_este_girada(tmp_path):
+    pdfium = pytest.importorskip("pypdfium2")
+    from PIL import ImageChops
+    origen = pdf_escaneado_girado(tmp_path / "escaneo.pdf")
+    avance = []
+    partes = partir.partir(origen, ocr=OCRFalso(),
+                           progreso_ocr=lambda k, t, p: avance.append((k, t, p)))
+    assert avance == [(1, 4, 1), (2, 4, 2), (3, 4, 3), (4, 4, 4)]
+    assert not list(tmp_path.rglob("*.tmp.pdf"))
+    antes, despues = pdfium.PdfDocument(str(origen)), pdfium.PdfDocument(str(partes[0]))
+    for k in range(4):
+        # la página se ve exactamente igual: el texto es invisible
+        a = antes[k].render(scale=1).to_pil().convert("RGB")
+        b = despues[k].render(scale=1).to_pil().convert("RGB")
+        assert ImageChops.difference(a, b).getbbox() is None
+        assert despues[k].get_textpage().get_text_range().strip() == "HOLA"
+        x0, y0, x1, y1 = caja_del_texto(despues[k])
+        margen = 3
+        assert RECT[0] - margen <= x0 and x1 <= RECT[2] + margen, (k, x0, x1)
+        assert RECT[1] - margen <= y0 and y1 <= RECT[3] + margen, (k, y0, y1)
+        assert x1 - x0 > 100  # cubre la palabra, no un punto
+
+
+def test_ocr_tal_cual_respeta_las_paginas_que_ya_traen_texto(tmp_path):
+    pytest.importorskip("pypdfium2")
+    origen = pdf_de_texto(tmp_path / "libro.pdf", paginas=3)
+    ocr, avisos = OCRFalso(), []
+    partes = partir.partir(origen, ocr=ocr, aviso=avisos.append)
+    assert ocr.tamanos == [] and "ya traen texto" in avisos[0]
+    assert "Página 2" in PdfReader(str(partes[0])).pages[1].extract_text()
+
+
+def test_ocr_tal_cual_por_peso(tmp_path):
+    pytest.importorskip("pypdfium2")
+    origen = pdf_escaneado_girado(tmp_path / "escaneo.pdf")
+    partes = partir.partir(origen, max_mb=5, ocr=OCRFalso())
+    assert len(partes) == 1 and "HOLA" in PdfReader(str(partes[0])).pages[2].extract_text()
+
+
+def test_la_calidad_cambia_la_resolucion_del_ocr(tmp_path):
+    pytest.importorskip("pypdfium2")
+    origen = pdf_escaneado_girado(tmp_path / "escaneo.pdf")
+    rapido, maximo = OCRFalso(dpi=150), OCRFalso(dpi=300)
+    partir.partir(origen, desde=1, hasta=1, ocr=rapido, destino=tmp_path / "a")
+    partir.partir(origen, desde=1, hasta=1, ocr=maximo, destino=tmp_path / "b")
+    # recorte de 530 × 700 pt
+    for ocr, dpi in ((rapido, 150), (maximo, 300)):
+        ancho, alto = ocr.tamanos[0]
+        assert abs(ancho - 530 * dpi / 72) <= 2 and abs(alto - 700 * dpi / 72) <= 2
+
+
+def test_ocr_al_convertir(tmp_path):
+    pdfium = pytest.importorskip("pypdfium2")
+    origen = pdf_escaneado_girado(tmp_path / "escaneo.pdf")
+    ocr = OCRFalso(dpi=300)
+    partes = partir.partir(origen, paginas_por_parte=2, ocr=ocr,
+                           convertir={"formato": "comprimido", "max_mb": 1})
+    assert len(partes) == 2 and len(ocr.tamanos) == 4
+    pagina = pdfium.PdfDocument(str(partes[1]))[1]  # la girada 270°
+    assert pagina.get_textpage().get_text_range().strip() == "HOLA"
+    # el texto sigue sobre el rectángulo, ya en la imagen (sin giro, recortada)
+    img = pagina.render(scale=1).to_pil().convert("L")
+    alto = img.height
+    negro = img.point(lambda v: 255 if v < 60 else 0).getbbox()
+    x0, y0, x1, y1 = caja_del_texto(pagina)
+    assert abs(x0 - negro[0]) < 6 and abs(x1 - negro[2]) < 6
+    # en vertical, las mayúsculas ocupan algo menos que la caja: basta con que estén dentro
+    assert negro[1] - 3 <= alto - y1 and alto - y0 <= negro[3] + 3

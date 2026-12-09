@@ -5,7 +5,11 @@ Dos maneras:
     texto, los enlaces y la calidad. Parte por número de páginas o por peso.
   * Convirtiendo: dibuja cada página como imagen y crea los PDF con las mismas
     opciones que las capturas (comprimido con máximo de MB, blanco y negro,
-    solo texto, OCR). Parte por número de páginas.
+    solo texto). Parte por número de páginas.
+
+En los dos modos se puede añadir OCR. Tal cual, el texto reconocido se pone,
+invisible, encima de la página original (que no cambia), y solo en las
+páginas que no traen texto.
 """
 import shutil
 import tempfile
@@ -79,14 +83,104 @@ def _peso_de_pagina(lector, i):
     return len(b.getvalue())
 
 
+def _tiene_texto(lector, i):
+    try:
+        return bool((lector.pages[i].extract_text() or "").strip())
+    except Exception:
+        return False
+
+
+def _pdfium():
+    try:
+        import pypdfium2 as pdfium
+    except ImportError:
+        raise ValueError("Para convertir o hacer OCR hace falta la librería pypdfium2. Cierra "
+                         "el programa y ábrelo con ejecutar_sin_compilar.bat para que se instale.")
+    return pdfium
+
+
+def _dibujar(documento, i, dpi):
+    return documento[i].render(scale=dpi / 72).to_pil().convert("RGB")
+
+
+def _matriz(pagina):
+    """Del espacio de la página tal como se ve (girada) al espacio del PDF.
+
+    Devuelve (ancho, alto) visibles en puntos y la matriz (a, b, c, d, e, f).
+    """
+    caja = pagina.cropbox
+    x0, y0, x1, y1 = float(caja.left), float(caja.bottom), float(caja.right), float(caja.top)
+    giro = int(pagina.get("/Rotate", 0) or 0) % 360
+    ancho, alto = x1 - x0, y1 - y0
+    if giro == 90:
+        return (alto, ancho), (0, 1, -1, 0, x1, y0)
+    if giro == 180:
+        return (ancho, alto), (-1, 0, 0, -1, x1, y1)
+    if giro == 270:
+        return (alto, ancho), (0, -1, 1, 0, x0, y1)
+    return (ancho, alto), (1, 0, 0, 1, x0, y0)
+
+
+def _ocr_tal_cual(ruta, lector, indices, ocr, dpi, progreso_ocr, aviso, temporal):
+    """Pone el texto reconocido, invisible, sobre las páginas que no traen texto.
+
+    Escribe el PDF resultante en `temporal` y devuelve su lector (o el mismo
+    lector si no había nada que reconocer).
+    """
+    from pypdf import PdfReader, PdfWriter, Transformation
+    from reportlab.pdfgen import canvas
+    pdfium = _pdfium()
+    pendientes = [i for i in indices if not _tiene_texto(lector, i)]
+    if len(pendientes) < len(indices) and aviso:
+        aviso(f"{len(indices) - len(pendientes)} página(s) ya traen texto: se dejan como están, "
+              "sin OCR.")
+    if not pendientes:
+        return lector
+    documento = pdfium.PdfDocument(str(ruta))
+    capas, matrices, fallos = BytesIO(), [], 0
+    c = canvas.Canvas(capas, pageCompression=1)
+    try:
+        for k, i in enumerate(pendientes, start=1):
+            (ancho, alto), matriz = _matriz(lector.pages[i])
+            imagen = _dibujar(documento, i, dpi)
+            try:
+                lineas = ocr(imagen)
+            except Exception as e:
+                fallos += 1
+                lineas = []
+                if aviso and fallos <= 3:
+                    aviso(f"El OCR falló en la página {i + 1}: {e}")
+            c.setPageSize((ancho, alto))
+            pdfs._capa_de_texto(c, lineas, ancho / imagen.width, alto)
+            c.showPage()
+            matrices.append((i, matriz))
+            if progreso_ocr:
+                progreso_ocr(k, len(pendientes), i + 1)
+    finally:
+        documento.close()
+    c.save()
+    capa = PdfReader(BytesIO(capas.getvalue()))
+    escritor = PdfWriter(clone_from=lector)
+    for k, (i, matriz) in enumerate(matrices):
+        escritor.pages[i].merge_transformed_page(capa.pages[k], Transformation(matriz))
+    with open(temporal, "wb") as f:
+        escritor.write(f)
+    if fallos and aviso:
+        aviso(f"El OCR falló en {fallos} página(s); esas quedan sin texto.")
+    return _lector(temporal)
+
+
 def partir(ruta, destino=None, desde=1, hasta=None, paginas_por_parte=None, max_mb=None,
-           convertir=None, ocr=None, al_reconocer=None, progreso=None, aviso=None):
+           convertir=None, ocr=None, al_reconocer=None, progreso=None, aviso=None,
+           progreso_ocr=None):
     """Parte el PDF `ruta`. Devuelve la lista de PDF creados.
 
     paginas_por_parte: páginas de cada parte (None = sin límite de páginas).
     max_mb: peso máximo de cada parte, solo en el modo tal cual (sin convertir).
     convertir: None (tal cual) o dict con formato, max_mb, gris (ver pdfs.FORMATOS).
-    ocr: función de OCR para convertir (o para «solo texto» en páginas sin texto).
+    ocr: función de OCR (por ejemplo ocr.Reconocedor). Si tiene `.dpi`, las
+        páginas se dibujan a esa resolución para reconocerlas.
+    progreso_ocr(hechas, total, pagina): avance del OCR, página por página.
     """
     ruta = Path(ruta)
     lector = _lector(ruta)
@@ -101,9 +195,22 @@ def partir(ruta, destino=None, desde=1, hasta=None, paginas_por_parte=None, max_
             raise ValueError("Al convertir, se parte por número de páginas; el peso de cada "
                              "PDF se controla con el máximo de la pestaña 5.")
         return _partir_convirtiendo(ruta, lector, indices, destino, base, paginas_por_parte,
-                                    convertir, ocr, al_reconocer, progreso, aviso)
-    return _partir_tal_cual(lector, indices, destino, base, paginas_por_parte, max_mb,
-                            progreso, aviso)
+                                    convertir, ocr, al_reconocer, progreso, aviso,
+                                    progreso_ocr)
+    if ocr is None:
+        return _partir_tal_cual(lector, indices, destino, base, paginas_por_parte, max_mb,
+                                progreso, aviso)
+    temporal = destino / f"{base}.ocr.tmp.pdf"
+    try:
+        lector = _ocr_tal_cual(ruta, lector, indices, ocr, getattr(ocr, "dpi", DPI_CONVERSION),
+                               progreso_ocr, aviso, temporal)
+        return _partir_tal_cual(lector, indices, destino, base, paginas_por_parte, max_mb,
+                                progreso, aviso)
+    finally:
+        try:
+            temporal.unlink(missing_ok=True)
+        except OSError:  # en Windows, si el archivo sigue abierto
+            pass
 
 
 def _partir_tal_cual(lector, indices, destino, base, paginas_por_parte, max_mb, progreso, aviso):
@@ -152,12 +259,12 @@ def _texto_de_pagina(lector, i):
 
 
 def _partir_convirtiendo(ruta, lector, indices, destino, base, paginas_por_parte, convertir,
-                         ocr, al_reconocer, progreso, aviso):
-    try:
-        import pypdfium2 as pdfium
-    except ImportError:
-        raise ValueError("Para convertir hace falta la librería pypdfium2. Cierra el programa y "
-                         "ábrelo con ejecutar_sin_compilar.bat para que se instale.")
+                         ocr, al_reconocer, progreso, aviso, progreso_ocr=None):
+    pdfium = _pdfium()
+    from PIL import Image
+    dpi_ocr = getattr(ocr, "dpi", DPI_CONVERSION) if ocr is not None else DPI_CONVERSION
+    dpi_dibujo = max(DPI_CONVERSION, dpi_ocr)
+    hechas, fallos = 0, 0
     formato = convertir.get("formato", "comprimido")
     documento = pdfium.PdfDocument(str(ruta))
     tam = paginas_por_parte or len(indices)
@@ -168,25 +275,47 @@ def _partir_convirtiendo(ruta, lector, indices, destino, base, paginas_por_parte
         for n, grupo in enumerate(grupos, start=1):
             imagenes, lineas = [], {}
             for i in grupo:
-                pagina = documento[i]
-                imagen = pagina.render(scale=DPI_CONVERSION / 72).to_pil().convert("RGB")
+                dibujo = _dibujar(documento, i, dpi_dibujo)
+                imagen = dibujo
+                if dpi_dibujo != DPI_CONVERSION:
+                    f = DPI_CONVERSION / dpi_dibujo
+                    imagen = dibujo.resize((max(1, round(dibujo.width * f)),
+                                            max(1, round(dibujo.height * f))), Image.LANCZOS)
                 ruta_img = temporal / f"pagina_{i + 1:04d}.png"
                 imagen.save(ruta_img, compress_level=1)
                 imagenes.append(ruta_img)
-                if formato == "texto":  # primero el texto que ya trae el PDF
-                    propio = _texto_de_pagina(lector, i)
-                    if propio:
-                        lineas[ruta_img] = propio
-                        if al_reconocer:
-                            al_reconocer(ruta_img, sum(len(l) for l in propio))
+                propio = _texto_de_pagina(lector, i) if formato == "texto" else []
+                if propio:  # «solo texto»: primero el texto que ya trae el PDF
+                    lineas[ruta_img] = propio
+                    if al_reconocer:
+                        al_reconocer(ruta_img, sum(len(l) for l in propio))
+                elif ocr is not None:
+                    para_ocr = dibujo
+                    if dpi_dibujo != dpi_ocr:
+                        f = dpi_ocr / dpi_dibujo
+                        para_ocr = dibujo.resize((max(1, round(dibujo.width * f)),
+                                                  max(1, round(dibujo.height * f))), Image.LANCZOS)
+                    try:
+                        reconocidas = ocr(para_ocr)
+                    except Exception as e:
+                        fallos += 1
+                        reconocidas = []
+                        if aviso and fallos <= 3:
+                            aviso(f"El OCR falló en la página {i + 1}: {e}")
+                    # las cajas, en píxeles de la imagen que va al PDF
+                    f = imagen.width / para_ocr.width
+                    lineas[ruta_img] = [[(t, x * f, y * f, w * f, h * f) for t, x, y, w, h in l]
+                                        for l in reconocidas]
+                    hechas += 1
+                    if progreso_ocr:
+                        progreso_ocr(hechas, len(indices), i + 1)
             if formato == "texto" and ocr is None:
                 sin_texto += sum(1 for r in imagenes if r not in lineas)
             archivo = _nombre(destino, base, n, grupo[0] + 1, grupo[-1] + 1)
-            pdfs.crear_pdf(imagenes, archivo, dpi=DPI_CONVERSION, ocr=ocr,
-                           al_reconocer=al_reconocer, formato=formato,
+            pdfs.crear_pdf(imagenes, archivo, dpi=DPI_CONVERSION, formato=formato,
                            max_mb=convertir.get("max_mb"), gris=convertir.get("gris", False),
                            aviso=aviso, numero_inicial=grupo[0] + 1,
-                           lineas=lineas if formato == "texto" else None)
+                           lineas=lineas if (formato == "texto" or ocr is not None) else None)
             creados.append(archivo)
             for r in imagenes:
                 r.unlink(missing_ok=True)
@@ -195,7 +324,9 @@ def _partir_convirtiendo(ruta, lector, indices, destino, base, paginas_por_parte
     finally:
         documento.close()
         shutil.rmtree(temporal, ignore_errors=True)
+    if fallos and aviso:
+        aviso(f"El OCR falló en {fallos} página(s); esas quedan sin texto.")
     if sin_texto and aviso:
         aviso(f"{sin_texto} página(s) no traían texto y quedaron vacías en el PDF de solo "
-              "texto. Activa el OCR (pestaña 5) para reconocerlas.")
+              "texto. Activa el OCR para reconocerlas.")
     return creados

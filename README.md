@@ -1,4 +1,4 @@
-# Capturador 1.7.0: graba, repite, captura y crea PDF
+# Capturador 1.8.0: graba, repite, captura y crea PDF
 
 Este programa graba lo que haces con el ratón y el teclado, lo repite las veces que le indiques, toma una captura de pantalla en cada vuelta y al final junta las imágenes en PDF de 30 páginas.
 
@@ -146,8 +146,21 @@ Parte **cualquier PDF** que ya tengas (no hace falta que lo haya creado el progr
    - **No partir:** un solo PDF con las páginas elegidas (sirve para sacar un capítulo).
 4. **Contenido:**
    - **Tal cual:** copia las páginas sin cambiarlas. Es rápido, no pierde calidad y conserva el texto que ya tuviera el PDF.
-   - **Convertir con las opciones de la pestaña 5:** convierte cada página en imagen y aplica el peso elegido allí (comprimido con máximo de MB, gris, blanco y negro, solo texto) y el OCR si está marcado. Sirve para **aligerar un PDF que pesa demasiado**. Con «Solo texto» usa primero el texto que ya traiga el PDF y, si una página no lo tiene, el OCR. Al convertir, se parte por número de páginas, no por peso: el peso lo controla el máximo de la pestaña 5. Si el PDF trae texto y lo conviertes en imágenes sin OCR, el programa te avisa de que ese texto se perderá.
-5. Pulsa **Partir PDF**. Las partes quedan **junto al PDF, en la carpeta `<nombre>_partes`**, con nombres como `libro_parte_001_paginas_0001-0030.pdf`: los números son las páginas del PDF original. El PDF original no se toca.
+   - **Convertir con el peso de la pestaña 5:** convierte cada página en imagen y aplica el peso elegido allí (comprimido con máximo de MB, gris, blanco y negro, solo texto). Sirve para **aligerar un PDF que pesa demasiado**. Con «Solo texto» usa primero el texto que ya traiga el PDF y, si una página no lo tiene, el OCR. Al convertir, se parte por número de páginas, no por peso: el peso lo controla el máximo de la pestaña 5. Si el PDF trae texto y lo conviertes en imágenes sin OCR, el programa te avisa de que ese texto se perderá.
+5. **OCR** (opcional): marca **«Añadir OCR a las páginas que no traen texto»** y elige la calidad. Esta casilla es la de esta pestaña; la de la pestaña 5 es para los PDF de capturas.
+   - Con **Tal cual**, la página **no cambia**: el texto reconocido va invisible encima, para buscar con Ctrl+F y copiar. Las páginas que ya traen texto se dejan como están.
+   - Con **Convertir**, el texto va sobre cada página convertida.
+   - **Calidad:** el OCR de Windows no tiene un ajuste de calidad propio. Lo que cambia es la resolución con que se lee cada página y cómo se prepara antes de leerla:
+
+     | Calidad | Qué hace | Para qué |
+     |---|---|---|
+     | Rápida | Lee la página a 150 ppp | Texto normal, nítido (libros digitales, buenos escaneos) |
+     | Media (recomendada) | 220 ppp; amplía las páginas pequeñas | Casi todo |
+     | Máxima | 300 ppp, grises, más contraste y enfoque suave | Letra pequeña, notas al pie, escaneos pálidos o borrosos. Es la más lenta |
+
+   - **Pruébalo antes con pocas páginas:** pon, por ejemplo, desde 1 hasta 5, parte con «Media» y con «Máxima», y busca con Ctrl+F una palabra difícil en cada resultado. Si las dos encuentran lo mismo, usa la media: es más rápida.
+   - El registro muestra el avance cada 10 páginas y cuánto falta, más o menos. Si el OCR de Windows no está disponible, el programa lo dice y no parte el PDF: quita «Añadir OCR» para partirlo sin texto.
+6. Pulsa **Partir PDF**. Las partes quedan **junto al PDF, en la carpeta `<nombre>_partes`**, con nombres como `libro_parte_001_paginas_0001-0030.pdf`: los números son las páginas del PDF original. El PDF original no se toca.
 
 ## Dejarlo trabajando de noche
 - Mientras trabaja (y mientras crea los PDF), el programa pide a Windows que **no se suspenda ni apague la pantalla**. Al terminar, o si se detiene, **el equipo vuelve a su configuración normal** y se suspenderá cuando le toque.

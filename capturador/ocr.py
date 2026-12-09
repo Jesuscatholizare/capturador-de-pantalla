@@ -15,6 +15,19 @@ import threading
 # reconoce mejor así. Las cajas se devuelven en el tamaño original.
 LADO_PARA_AMPLIAR = 2000
 
+# Calidades del OCR para PDF que ya existen (pestaña «Partir PDF»). El motor de
+# Windows no tiene un ajuste de calidad propio: lo que cambia es la resolución
+# con que se dibuja cada página y cómo se prepara la imagen antes de leerla.
+#   dpi: resolución al dibujar la página.
+#   ampliar: duplicar las imágenes pequeñas (letra pequeña).
+#   mejorar: escala de grises, contraste automático y enfoque suave (escaneos
+#            pálidos o borrosos).
+CALIDADES = {
+    "rapido": {"dpi": 150, "ampliar": False, "mejorar": False},
+    "medio": {"dpi": 220, "ampliar": True, "mejorar": False},
+    "maximo": {"dpi": 300, "ampliar": True, "mejorar": True},
+}
+
 _hilo = threading.local()
 
 
@@ -97,12 +110,18 @@ def _esperar(operacion):
 class Reconocedor:
     """Reutiliza el motor de OCR entre páginas (crear uno por página es lento)."""
 
-    def __init__(self, idioma=None):
+    def __init__(self, idioma=None, calidad="medio"):
+        if calidad not in CALIDADES:
+            raise ValueError(f"Calidad de OCR desconocida: {calidad}")
         self.idioma = idioma
+        self.calidad = calidad
+        self.dpi = CALIDADES[calidad]["dpi"]
         self._motores = {}
 
     def __call__(self, img):
-        return reconocer(img, self._motor_del_hilo())
+        ajustes = CALIDADES[self.calidad]
+        return reconocer(img, self._motor_del_hilo(), ampliar=ajustes["ampliar"],
+                         mejorar=ajustes["mejorar"])
 
     def _motor_del_hilo(self):
         clave = threading.get_ident()
@@ -111,17 +130,28 @@ class Reconocedor:
         return self._motores[clave]
 
 
-def reconocer(img, motor=None):
+def preparar_imagen(img, mejorar=False):
+    """Imagen lista para el OCR (RGB). Con `mejorar`: grises, contraste y enfoque."""
+    img = img.convert("RGB")
+    if mejorar:
+        from PIL import ImageFilter, ImageOps
+        gris = ImageOps.autocontrast(img.convert("L"), cutoff=1)
+        gris = gris.filter(ImageFilter.UnsharpMask(radius=1.5, percent=80, threshold=2))
+        img = gris.convert("RGB")
+    return img
+
+
+def reconocer(img, motor=None, ampliar=True, mejorar=False):
     (_lang, _alpha, BitmapPixelFormat, SoftwareBitmap,
      OcrEngine, DataWriter) = _importar()
     _preparar_hilo()
     motor = motor or _motor()
 
     escala = 1.0
-    img = img.convert("RGB")
+    img = preparar_imagen(img, mejorar)
     maximo = int(OcrEngine.max_image_dimension)
     lado = max(img.size)
-    if lado < LADO_PARA_AMPLIAR and lado * 2 <= maximo:
+    if ampliar and lado < LADO_PARA_AMPLIAR and lado * 2 <= maximo:
         escala = 2.0
     elif lado > maximo:
         escala = maximo / lado

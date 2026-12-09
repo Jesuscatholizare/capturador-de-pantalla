@@ -3,6 +3,7 @@ import json
 import queue
 import sys
 import threading
+import time
 import tkinter as tk
 from dataclasses import asdict, fields
 from pathlib import Path
@@ -11,7 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 from . import capturas, energia, estado, macro as macros, ocr, partir, pdfs, teclas
 from .motor import Config, Motor, capturas_por_repeticion
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 ARCHIVO_CONFIG = Path.home() / "capturador_config.json"
 CUENTA_ATRAS = 3
 
@@ -92,6 +93,8 @@ class App:
         self.v_partir_paginas = S(value="30")
         self.v_partir_mb = S(value="5")
         self.v_partir_contenido = S(value="igual")
+        self.v_partir_ocr = B(value=False)
+        self.v_partir_calidad = S(value="medio")
         self.v_recapturar = S(value="")
 
     def _cargar_config(self):
@@ -109,7 +112,9 @@ class App:
                            ("partir_modo", self.v_partir_modo),
                            ("partir_paginas", self.v_partir_paginas),
                            ("partir_mb", self.v_partir_mb),
-                           ("partir_contenido", self.v_partir_contenido)):
+                           ("partir_contenido", self.v_partir_contenido),
+                           ("partir_ocr", self.v_partir_ocr),
+                           ("partir_calidad", self.v_partir_calidad)):
             if clave in datos:
                 var.set(datos[clave])
         areas = datos.get("areas")
@@ -138,6 +143,8 @@ class App:
                      partir_paginas=self.v_partir_paginas.get(),
                      partir_mb=self.v_partir_mb.get(),
                      partir_contenido=self.v_partir_contenido.get(),
+                     partir_ocr=self.v_partir_ocr.get(),
+                     partir_calidad=self.v_partir_calidad.get(),
                      ruta_macro=self.ruta_macro)
         try:
             ARCHIVO_CONFIG.write_text(json.dumps(datos, ensure_ascii=False, indent=1),
@@ -370,14 +377,30 @@ class App:
         caja.grid(row=4, column=0, columnspan=4, sticky="we", pady=(8, 0))
         ttk.Radiobutton(caja, text="Tal cual: copia las páginas sin cambiarlas (rápido, sin pérdida)",
                         value="igual", variable=self.v_partir_contenido).pack(anchor="w")
-        ttk.Radiobutton(caja, text="Convertir con las opciones de la pestaña 5 (peso, blanco y negro, "
-                                   "solo texto, OCR)", value="convertir",
+        ttk.Radiobutton(caja, text="Convertir con el peso de la pestaña 5 (comprimido, gris, "
+                                   "blanco y negro, solo texto)", value="convertir",
                         variable=self.v_partir_contenido).pack(anchor="w")
-        ttk.Button(p, text="✂ Partir PDF", command=self.partir_pdf).grid(row=5, column=0, sticky="w", pady=8)
+
+        caja = ttk.LabelFrame(p, text="OCR: texto buscable y copiable", padding=6)
+        caja.grid(row=5, column=0, columnspan=4, sticky="we", pady=(8, 0))
+        ttk.Checkbutton(caja, text="Añadir OCR a las páginas que no traen texto",
+                        variable=self.v_partir_ocr).pack(anchor="w")
+        fila = ttk.Frame(caja)
+        fila.pack(anchor="w", pady=(2, 0))
+        ttk.Label(fila, text="Calidad:").pack(side="left")
+        for texto, valor in (("Rápida", "rapido"), ("Media", "medio"), ("Máxima", "maximo")):
+            ttk.Radiobutton(fila, text=texto, value=valor,
+                            variable=self.v_partir_calidad).pack(side="left", padx=(6, 0))
+        ttk.Label(caja, foreground="#555", wraplength=540, justify="left", text=(
+            "Rápida: texto normal y nítido. Media: la recomendada. Máxima: letra pequeña o "
+            "escaneos pálidos; es la más lenta. La página no cambia: el texto va invisible "
+            "encima.")).pack(anchor="w", pady=(2, 0))
+
+        ttk.Button(p, text="✂ Partir PDF", command=self.partir_pdf).grid(row=6, column=0, sticky="w", pady=8)
         ttk.Label(p, foreground="#555", wraplength=560, justify="left", text=(
             "Las partes se guardan junto al PDF, en la carpeta «<nombre>_partes»: "
             "libro_parte_001_paginas_0001-0030.pdf… Los números son las páginas del PDF original."
-        )).grid(row=6, column=0, columnspan=4, sticky="w")
+        )).grid(row=7, column=0, columnspan=4, sticky="w")
 
         # Controles de ejecución
         ctl = ttk.LabelFrame(marco, text="Ejecución", padding=8)
@@ -1018,32 +1041,48 @@ class App:
             except ValueError:
                 mb5 = None
             convertir = {"formato": formato, "max_mb": mb5, "gris": self.v_gris.get()}
-        usar_ocr = contenido == "convertir" and self.v_ocr.get()
+        usar_ocr = self.v_partir_ocr.get()
+        calidad = self.v_partir_calidad.get()
         info = getattr(self, "info_pdf", None)
         if (contenido == "convertir" and convertir["formato"] != "texto" and not usar_ocr
                 and info and info.get("tiene_texto")):
             if not messagebox.askyesno("Partir PDF", (
                     "Este PDF trae texto. Al convertirlo en imágenes ese texto se pierde "
-                    "(no se podrá buscar ni copiar) salvo que actives el OCR en la pestaña 5.\n\n"
+                    "(no se podrá buscar ni copiar) salvo que marques «Añadir OCR» en esta pestaña.\n\n"
                     "¿Convertir de todas formas?")):
                 return
         descripcion = {"paginas": f"cada {paginas} páginas", "peso": f"máximo {max_mb:g} MB por parte"
                        if max_mb else "", "no": "sin partir"}[modo]
+        nombres_calidad = {"rapido": "rápida", "medio": "media", "maximo": "máxima"}
         self.log(f"Partiendo {Path(ruta).name} ({descripcion}"
-                 + (", convirtiendo" if convertir else ", tal cual") + ")…")
+                 + (", convirtiendo" if convertir else ", tal cual")
+                 + (f", con OCR de calidad {nombres_calidad.get(calidad, calidad)}" if usar_ocr else "")
+                 + ")…")
 
         def trabajo():
             reconocedor = None
-            if usar_ocr or (convertir and convertir["formato"] == "texto" and self.v_ocr.get()):
+            if usar_ocr:
                 try:
-                    reconocedor = ocr.Reconocedor()
+                    reconocedor = ocr.Reconocedor(calidad=calidad)
+                    ocr.comprobar()  # falla aquí, antes de empezar, si no hay OCR
                 except Exception as e:
-                    self.cola.put(("log", f"Sin OCR: {str(e).rstrip('.')}."))
+                    self.cola.put(("log", f"No se partió el PDF: el OCR no está disponible. "
+                                          f"{str(e).rstrip('.')}. Quita «Añadir OCR» para "
+                                          "partirlo sin texto."))
+                    return
+            inicio = time.monotonic()
+
+            def avance_ocr(hechas, total, pagina):
+                if hechas == 1 or hechas % 10 == 0 or hechas == total:
+                    restante = (time.monotonic() - inicio) / hechas * (total - hechas)
+                    falta = f", faltan unos {restante / 60:.0f} min" if restante >= 90 else ""
+                    self.cola.put(("log", f"OCR: {hechas} de {total} páginas (página {pagina}"
+                                          f"{falta})"))
             try:
                 with energia.mantener_despierto():
                     partes = partir.partir(
                         ruta, desde=desde, hasta=hasta, paginas_por_parte=paginas, max_mb=max_mb,
-                        convertir=convertir, ocr=reconocedor,
+                        convertir=convertir, ocr=reconocedor, progreso_ocr=avance_ocr,
                         progreso=lambda n, t, a: self.cola.put((
                             "log", f"Parte {n}{'/' + str(t) if t else ''}: {a.name} "
                                    f"({a.stat().st_size / 1048576:.1f} MB)")),
