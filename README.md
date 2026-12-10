@@ -1,4 +1,4 @@
-# Capturador 1.8.0: graba, repite, captura y crea PDF
+# Capturador 1.8.1: graba, repite, captura y crea PDF
 
 Este programa graba lo que haces con el ratón y el teclado, lo repite las veces que le indiques, toma una captura de pantalla en cada vuelta y al final junta las imágenes en PDF de 30 páginas.
 
@@ -110,6 +110,7 @@ Si la captura falla, el programa **espera y reintenta** (3 veces por defecto). S
 ### 5. PDF
 - **Imágenes por PDF**: 30 por defecto.
 - Al terminar se crean solos en la subcarpeta `PDF`: `lote_001_paginas_00001-00030.pdf`, `lote_002_paginas_00031-00060.pdf`… El último lleva las que sobren.
+- Se crean solos **solo si terminan todas las repeticiones** y está marcada **«Crear los PDF automáticamente al terminar»**. Si la ejecución se detiene antes (F10, Detener o un error), el programa pregunta si quieres crear ya los PDF con las capturas que hay. Si después continúas, al terminar se vuelven a crear con todas y reemplazan a los anteriores.
 - **Crear PDF ahora con la carpeta…** sirve para cualquier carpeta de imágenes, aunque no las haya hecho este programa.
 
 ### Peso de los PDF

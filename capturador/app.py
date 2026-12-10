@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 from . import capturas, energia, estado, macro as macros, ocr, partir, pdfs, teclas
 from .motor import Config, Motor, capturas_por_repeticion
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 ARCHIVO_CONFIG = Path.home() / "capturador_config.json"
 CUENTA_ATRAS = 3
 
@@ -906,7 +906,27 @@ class App:
             self.lbl_estado.configure(text=(
                 f"Detenido. Para seguir: deja en pantalla la captura {d.get('siguiente')} "
                 "y pulsa Iniciar (ya está puesta como «Empezar en»)."))
+            self._ofrecer_pdfs_tras_detener()
         self.motor = None
+
+    def _ofrecer_pdfs_tras_detener(self):
+        """Los PDF automáticos solo se crean al terminar todo; si se detuvo, se ofrecen."""
+        if not self.v_pdf_al_final.get():
+            return
+        carpeta = self.v["carpeta"].get()
+        try:
+            hay = len(pdfs.listar_imagenes(carpeta))
+        except OSError:
+            hay = 0
+        if not hay:
+            return
+        self.log("Los PDF automáticos se crean solo cuando terminan todas las repeticiones; "
+                 "esta vez se detuvo antes.")
+        if messagebox.askyesno("PDF", (
+                f"Se detuvo antes de terminar. En la carpeta hay {hay} captura(s).\n\n"
+                "¿Crear ya los PDF con ellas? (Si luego continúas, vuelve a crearlos al final: "
+                "se reemplazan.)")):
+            self._crear_pdfs(carpeta)
 
     # ------------------------------------------------------------------
     # PDF
